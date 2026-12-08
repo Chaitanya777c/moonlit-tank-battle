@@ -1,6 +1,6 @@
 # Moonlit Tank Battle
 
-Single-file browser tank battle game. Open index.html to play. For GitHub Pages, choose the main branch and root folder in Settings > Pages.
+Browser tank battle game. Open index.html to play. The main menu uses menu.png as provided. For GitHub Pages, choose the main branch and root folder in Settings > Pages.
 
 Mission: destroy all three hostile tanks before the 165-second timer ends.
 
