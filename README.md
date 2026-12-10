@@ -1,7 +1,41 @@
 # Moonlit Tank Battle
 
-Browser tank battle game. Open index.html to play. The main menu uses menu.png as provided. For GitHub Pages, choose the main branch and root folder in Settings > Pages.
+A browser tank battle game. Open `index.html` to play (no build step, no dependencies).
 
-Mission: destroy all three hostile tanks before the 165-second timer ends.
+**Mission:** destroy all three hostile tanks before the timer ends
+(Deathmatch 165 s, Endurance 240 s, Blitz 90 s).
 
-Controls: A/D or arrows move; click or touch aims; T toggles auto-aim; Space fires; 1 repair; 2 shield; 3 airstrike; Q selects APFSDS; E selects HE-FRAG; Esc or P pauses. Touch controls are shown in battle.
+## Controls
+
+| Action | Input |
+| --- | --- |
+| Move | A / D or arrow keys |
+| Aim | Click or tap the field; T toggles auto-aim |
+| Fire | Space, or hold FIRE |
+| Abilities | 1 repair, 2 shield, 3 airstrike |
+| Ammo | Q armor piercing, E high explosive |
+| Pause | Esc or P (also pauses automatically when the tab is hidden) |
+
+Touch controls appear in battle. Play in landscape.
+
+## Progress and saving
+
+Coins, gems, paint, upgrades and best runs are stored in your browser's `localStorage`
+(key `moonlitTankSave`). Nothing is sent anywhere. In private browsing the game still
+works but progress is not kept.
+
+## Project layout
+
+```
+index.html        page shell
+css/style.css     styles
+js/menu.js        main menu, shop, missions, save data
+js/game.js        battle scene
+assets/menu.webp  menu art (compressed)
+assets/menu-original.png  original art, not loaded by the game
+```
+
+## Hosting
+
+GitHub Pages: Settings > Pages > branch `main`, folder `/ (root)`.
+The Rubik font loads from Google Fonts; offline the game falls back to a system font.
