@@ -18,7 +18,7 @@ window.Moonlit = window.Moonlit || {};
 
   /* ---------- static data ---------- */
   const SAVE_KEY = 'moonlitTankSave';
-  const SAVE_VERSION = 2;
+  const SAVE_VERSION = 3;
   const MAX_HE_LEVEL = 3;
   const COINS_PER_KILL = 40;
   const WIN_BONUS = 150;
@@ -55,8 +55,19 @@ window.Moonlit = window.Moonlit || {};
   ];
 
   /* ---------- save data ---------- */
+  function createStorageId() {
+    const bytes = new Uint8Array(16);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+
   const DEFAULTS = {
     v: SAVE_VERSION,
+    storage_id: createStorageId(),
     name: 'Commander',
     coins: 1000,
     gems: 20,
@@ -78,6 +89,31 @@ window.Moonlit = window.Moonlit || {};
   };
 
   let storageOk = true;
+  function normalizeSave(saved) {
+    const data = Object.assign({}, DEFAULTS, saved && typeof saved === 'object' ? saved : {});
+    data.v = SAVE_VERSION;
+    data.storage_id = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(data.storage_id || ''))
+      ? data.storage_id
+      : createStorageId();
+    data.name = String(data.name || DEFAULTS.name).slice(0, 18);
+    data.coins = Math.max(0, Math.floor(Number(data.coins) || 0));
+    data.gems = Math.max(0, Math.floor(Number(data.gems) || 0));
+    for (const key of ['runs', 'kills', 'best', 'wins']) data[key] = Math.max(0, Math.floor(Number(data[key]) || 0));
+    if (!Array.isArray(data.skins) || !data.skins.includes('green')) data.skins = ['green'].concat(Array.isArray(data.skins) ? data.skins : []);
+    data.skins = [...new Set(data.skins.filter((skin) => SKINS[skin]))];
+    if (!data.skins.includes('green')) data.skins.unshift('green');
+    if (!SKINS[data.skin] || !data.skins.includes(data.skin)) data.skin = 'green';
+    if (!MODES[data.mode]) data.mode = 'deathmatch';
+    if (!Array.isArray(data.history)) data.history = [];
+    data.history = data.history.slice(0, 10).filter((run) => run && Number.isFinite(Number(run.k)));
+    data.he = Math.max(0, Math.min(MAX_HE_LEVEL, Number(data.he) || 0));
+    data.paid = !!data.paid;
+    data.paidKills = !!data.paidKills;
+    data.sound = data.sound !== false;
+    data.aim = data.aim !== false;
+    return data;
+  }
+
   function load() {
     let saved = null;
     try {
@@ -85,18 +121,9 @@ window.Moonlit = window.Moonlit || {};
     } catch (e) {
       storageOk = false;
     }
-    const data = Object.assign({}, DEFAULTS, saved && typeof saved === 'object' ? saved : {});
-    // Sanitise anything a previous version (or a hand-edited save) could have left odd.
-    data.v = SAVE_VERSION;
-    data.name = String(data.name || DEFAULTS.name).slice(0, 18);
-    if (!Array.isArray(data.skins) || !data.skins.includes('green')) data.skins = ['green'].concat(Array.isArray(data.skins) ? data.skins : []);
-    if (!SKINS[data.skin] || !data.skins.includes(data.skin)) data.skin = 'green';
-    if (!MODES[data.mode]) data.mode = 'deathmatch';
-    if (!Array.isArray(data.history)) data.history = [];
-    data.he = Math.max(0, Math.min(MAX_HE_LEVEL, Number(data.he) || 0));
-    return data;
+    return normalizeSave(saved);
   }
-  const d = load();
+  let d = load();
 
   function save() {
     try {
@@ -165,7 +192,8 @@ window.Moonlit = window.Moonlit || {};
         `<div class="feature-grid">${tile('RANK', 'Level ' + level())}${tile('BATTLES', `${d.runs} deployed · ${d.wins} victories`)}${tile('BEST RUN', d.best + ' kills')}</div>` +
           '<label for="name">Callsign</label>' +
           `<input id="name" class="feature-input" maxlength="18" value="${esc(d.name)}" autocomplete="off">` +
-          button('SAVE', 'data-do="name"', 'gold') + n
+          button('SAVE', 'data-do="name"', 'gold') +
+          `<p class="storage-id-line">Local save ID <code>${esc(d.storage_id)}</code></p>` + n
       );
     } else if (panel === 'coins' || panel === 'gems') {
       open(
@@ -180,6 +208,12 @@ window.Moonlit = window.Moonlit || {};
         'SETTINGS',
         row('Sound effects', button(d.sound ? 'ON' : 'OFF', 'data-do="sound"')) +
           row('Auto aim', button(d.aim ? 'ON' : 'OFF', 'data-do="aim"')) +
+          `<div class="storage-tools"><p>Local save ID</p><code>${esc(d.storage_id)}</code><div class="feature-actions">` +
+          button('COPY ID', 'data-do="copy-id"') +
+          button('EXPORT BACKUP', 'data-do="export-save"') +
+          button('IMPORT BACKUP', 'data-do="import-save"') +
+          '</div><input id="save-file" type="file" accept="application/json,.json" hidden></div>' +
+          '<p class="offline-note">Local-only save; no account or server. Export a backup to move progress to another device. Visit the game online once, then install it from your browser menu for offline play.</p>' +
           '<p><b>Controls</b></p><ul class="controls-list">' +
           CONTROLS.map(([k, v]) => `<li><b>${k}:</b> ${v}</li>`).join('') +
           '</ul>' +
@@ -218,7 +252,7 @@ window.Moonlit = window.Moonlit || {};
                 .map((r, i) => row(`${i + 1} · ${(MODES[r.m] || MODES.deathmatch).label}`, `${r.k} kills${r.w ? ' · victory' : ''}`))
                 .join('')
             : '<p>No battles recorded yet. Deploy to set your first score.</p>') +
-          '<small>Scores are stored only in this browser.</small>'
+          '<small>Scores are stored in this device’s local save.</small>'
       );
     } else if (panel === 'event') {
       const e = EVENTS[eventIndex];
@@ -339,8 +373,70 @@ window.Moonlit = window.Moonlit || {};
         d.coins -= heCost(); d.he++; save();
         return show(currentPanel);
       }
+      case 'copy-id':
+        copyStorageId();
+        return;
+      case 'export-save':
+        exportSave();
+        return;
+      case 'import-save':
+        document.getElementById('save-file').click();
+        return;
     }
   });
+
+  layer.addEventListener('change', async (e) => {
+    if (e.target.id !== 'save-file' || !e.target.files || !e.target.files[0]) return;
+    try {
+      const parsed = JSON.parse(await e.target.files[0].text());
+      const incoming = parsed && parsed.format === 'moonlit-tank-battle-save' ? parsed.save : parsed;
+      if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) throw new Error('This file is not a Moonlit Tank Battle save.');
+      d = normalizeSave(incoming);
+      save();
+      show('settings', 'Backup restored. The imported local save ID is now active.');
+    } catch (error) {
+      show('settings', error.message || 'Could not read that backup file.');
+    }
+    e.target.value = '';
+  });
+
+  function copyStorageId() {
+    const fallbackCopy = () => {
+      const input = document.createElement('textarea');
+      input.value = d.storage_id;
+      input.style.position = 'fixed';
+      input.style.opacity = '0';
+      document.body.append(input);
+      input.select();
+      const ok = document.execCommand('copy');
+      input.remove();
+      return ok;
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(d.storage_id).then(
+        () => show('settings', 'Local save ID copied.'),
+        () => show('settings', fallbackCopy() ? 'Local save ID copied.' : 'Select and copy the ID shown above.')
+      );
+    } else {
+      show('settings', fallbackCopy() ? 'Local save ID copied.' : 'Select and copy the ID shown above.');
+    }
+  }
+
+  function exportSave() {
+    const backup = {
+      format: 'moonlit-tank-battle-save',
+      version: SAVE_VERSION,
+      exported_at: new Date().toISOString(),
+      save: d,
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `moonlit-save-${d.storage_id.slice(0, 8)}.json`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    show('settings', 'Backup downloaded. Keep the JSON file somewhere safe.');
+  }
 
   // Esc closes dialogs; Tab stays inside them.
   document.addEventListener('keydown', (e) => {
@@ -500,6 +596,9 @@ window.Moonlit = window.Moonlit || {};
       startAmbience();
     });
   }
-  updateLive();
+  save(); // Persist upgrades and the generated local storage ID on first launch.
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+  }
   boot();
 })();

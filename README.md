@@ -18,11 +18,20 @@ A browser tank battle game. Open `index.html` to play (no build step, no depende
 
 Touch controls appear in battle. Play in landscape.
 
-## Progress and saving
+## Offline play and local saves
 
-Coins, gems, paint, upgrades and best runs are stored in your browser's `localStorage`
-(key `moonlitTankSave`). Nothing is sent anywhere. In private browsing the game still
-works but progress is not kept.
+All game progress stays in this browser on this device; nothing is sent to a server.
+Each save has a stable local storage ID. Use Settings to copy the ID or export/import
+a JSON backup to move progress between devices. Importing a backup restores its ID.
+
+For offline play on a phone or laptop, open the GitHub Pages site once while online so
+the game files can be cached. Then use the browser's **Install app** / **Add to Home
+Screen** option. The installed game and your local save work offline. Opening the files
+directly also works offline on desktop, but service-worker caching and install prompts
+require the HTTPS site. Private browsing may discard saves and cached files.
+
+This is local storage, not account sync: separate browsers/devices have separate saves
+unless you transfer a backup.
 
 ## Project layout
 

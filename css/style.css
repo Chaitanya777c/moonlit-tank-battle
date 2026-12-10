@@ -322,6 +322,22 @@ canvas#c {
 }
 .controls-list { margin: 8px 0 0; padding-left: 18px; font-size: 14px; }
 .controls-list li { line-height: 1.7; }
+.storage-tools {
+  margin-top: 18px;
+  padding: 14px;
+  background: #ffffff08;
+  border: 1px solid #ffffff20;
+  border-radius: 10px;
+}
+.storage-tools p { margin: 0 0 7px; color: #aebed1; font-size: 13px; }
+.storage-tools code,
+.storage-id-line code {
+  overflow-wrap: anywhere;
+  color: #d6e8ff;
+  font: 12px ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+.storage-id-line { margin-top: 14px; color: #9fb5d1; font-size: 12px; }
+.offline-note { color: #9fb5d1; font-size: 12px; line-height: 1.5; }
 
 /* ---------- phones held upright: the HUD needs a wide screen ---------- */
 #rotate {
