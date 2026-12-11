@@ -395,7 +395,11 @@ function drawOverlay(c){
   txt(c,title,W/2,305,62,col,'center',800);
   const sub=S.state==='win'?`All hostiles destroyed · ${Math.max(0,Math.floor(S.total-S.time))}s`:S.state==='lose'?S.why:`Kills ${S.kills} · Hits taken ${S.hitsTaken}`;
   txt(c,sub,W/2,360,22,'#cfd8df','center',600);
-  if(S.state!=='paused')txt(c,`+${S.reward} coins earned`,W/2,392,18,'#f3cf70','center',700);
+  if(S.state!=='paused') {
+    const reward = typeof S.reward === 'number' ? { coins: S.reward, xp: 0, levels: 0 } : S.reward;
+    txt(c,`+${reward.coins} coins · +${reward.xp} XP`,W/2,389,17,'#f3cf70','center',700);
+    if(reward.levels) txt(c,`RANK UP · ${reward.levels} level${reward.levels===1?'':'s'} · +${reward.levels*200} coins · +${reward.levels*2} gems`,W/2,409,14,'#8de8ff','center',700);
+  }
   const r=OV.resume;rr(c,r[0],r[1],r[2],r[3],22);const g=c.createLinearGradient(0,r[1],0,r[1]+r[3]);g.addColorStop(0,'#ffc93a');g.addColorStop(1,'#e8920e');c.fillStyle=g;c.fill();c.lineWidth=3;c.strokeStyle='#7a4a08';c.stroke();
   txt(c,S.state==='paused'?'RESUME':'PLAY AGAIN',W/2,r[1]+r[3]/2+3,30,'#2a1a04','center',800);
   if(S.state==='paused'){smallButton(c,OV.menuHalf,'MAIN MENU');smallButton(c,OV.sound,`SOUND: ${S.sfx?'ON':'OFF'}`)}

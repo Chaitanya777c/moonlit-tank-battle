@@ -18,7 +18,7 @@ window.Moonlit = window.Moonlit || {};
 
   /* ---------- static data ---------- */
   const SAVE_KEY = 'moonlitTankSave';
-  const SAVE_VERSION = 3;
+  const SAVE_VERSION = 4;
   const MAX_HE_LEVEL = 3;
   const COINS_PER_KILL = 40;
   const WIN_BONUS = 150;
@@ -39,6 +39,11 @@ window.Moonlit = window.Moonlit || {};
   const MISSIONS = [
     { id: 'deploy', flag: 'paid', label: 'Deploy for battle', goal: 1, prog: (d) => d.runs, reward: { coins: 250 }, text: '250 coins' },
     { id: 'kills', flag: 'paidKills', label: 'Destroy 5 hostiles (lifetime)', goal: 5, prog: (d) => d.kills, reward: { gems: 10 }, text: '10 gems' },
+  ];
+  const ACHIEVEMENTS = [
+    { id: 'first_battle', label: 'First deployment', goal: 1, progress: (s) => s.runs, reward: { coins: 300 }, text: '300 coins' },
+    { id: 'ace', label: 'Ace tanker', goal: 25, progress: (s) => s.kills, reward: { gems: 15 }, text: '15 gems' },
+    { id: 'veteran', label: 'Veteran commander', goal: 10, progress: (s) => s.wins, reward: { coins: 1200 }, text: '1,200 coins' },
   ];
   const EVENTS = [
     { title: 'WINTER WARFARE', text: 'A frozen ridgeline at night. Frost Blue paint blends in nicely - visit the paint bay before you deploy.' },
@@ -77,6 +82,9 @@ window.Moonlit = window.Moonlit || {};
     kills: 0,
     best: 0,
     wins: 0,
+    xp: 0,
+    level: 1,
+    achievements: [],
     paid: false,
     paidKills: false,
     skin: 'green',
@@ -89,8 +97,16 @@ window.Moonlit = window.Moonlit || {};
   };
 
   let storageOk = true;
+  let backendOk = !!window.MoonlitBackend;
+  let activeStorageId = '';
+  let databaseRevision = 0;
+  let backendQueue = Promise.resolve();
   function normalizeSave(saved) {
     const data = Object.assign({}, DEFAULTS, saved && typeof saved === 'object' ? saved : {});
+    // Preserve the old win-based rank for existing v3 saves when adding XP.
+    if (saved && Number(saved.v) < 4 && !Number.isFinite(Number(saved.level))) {
+      data.level = 1 + Math.floor(Math.max(0, Number(saved.wins) || 0) / 2);
+    }
     data.v = SAVE_VERSION;
     data.storage_id = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(String(data.storage_id || ''))
       ? data.storage_id
@@ -99,6 +115,10 @@ window.Moonlit = window.Moonlit || {};
     data.coins = Math.max(0, Math.floor(Number(data.coins) || 0));
     data.gems = Math.max(0, Math.floor(Number(data.gems) || 0));
     for (const key of ['runs', 'kills', 'best', 'wins']) data[key] = Math.max(0, Math.floor(Number(data[key]) || 0));
+    data.xp = Math.max(0, Math.floor(Number(data.xp) || 0));
+    data.level = Math.max(1, Math.floor(Number(data.level) || 1));
+    if (!Array.isArray(data.achievements)) data.achievements = [];
+    data.achievements = [...new Set(data.achievements.filter((id) => ACHIEVEMENTS.some((a) => a.id === id)))];
     if (!Array.isArray(data.skins) || !data.skins.includes('green')) data.skins = ['green'].concat(Array.isArray(data.skins) ? data.skins : []);
     data.skins = [...new Set(data.skins.filter((skin) => SKINS[skin]))];
     if (!data.skins.includes('green')) data.skins.unshift('green');
@@ -124,21 +144,49 @@ window.Moonlit = window.Moonlit || {};
     return normalizeSave(saved);
   }
   let d = load();
+  activeStorageId = d.storage_id;
+  const backendReady = (async () => {
+    if (!window.MoonlitBackend) { backendOk = false; return; }
+    try {
+      const stored = await window.MoonlitBackend.load(d.storage_id, d);
+      d = normalizeSave(stored.save);
+      activeStorageId = d.storage_id;
+      databaseRevision = stored.revision;
+      backendOk = true;
+      save(stored.exists ? 'save_migration' : 'local_save_import');
+    } catch (_) {
+      backendOk = false;
+      try { localStorage.setItem(SAVE_KEY, JSON.stringify(d)); } catch (_) { storageOk = false; }
+      updateLive();
+    }
+  })();
 
-  function save() {
+  function save(reason = 'save') {
     try {
       localStorage.setItem(SAVE_KEY, JSON.stringify(d));
     } catch (e) {
       storageOk = false; // private mode / quota: keep playing, just don't persist
     }
     updateLive();
+    if (backendOk && window.MoonlitBackend) {
+      const snapshot = JSON.parse(JSON.stringify(d));
+      backendQueue = backendQueue.then(async () => {
+        if (snapshot.storage_id !== activeStorageId) {
+          const existing = await window.MoonlitBackend.load(snapshot.storage_id, snapshot);
+          activeStorageId = snapshot.storage_id;
+          databaseRevision = existing.revision;
+        }
+        const result = await window.MoonlitBackend.commit(snapshot, reason, databaseRevision, createStorageId());
+        databaseRevision = result.revision;
+      }).catch(() => { backendOk = false; });
+    }
   }
 
   // The menu art is a flat image, so the numbers on it are drawn here.
   function updateLive() {
     const set = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
     set('live-name', esc(d.name));
-    set('live-level', `<span>Lv. ${level()}</span><i class="xp"><b style="width:${(d.wins % 2) * 50}%"></b></i>`);
+    set('live-level', `<span>Lv. ${level()}</span><i class="xp"><b style="width:${Math.min(100, d.xp / (level() * 250) * 100)}%"></b></i>`);
     set('live-coins', fmt(d.coins));
     set('live-gems', fmt(d.gems));
     set('live-mode', MODES[d.mode].label);
@@ -147,7 +195,19 @@ window.Moonlit = window.Moonlit || {};
   /* ---------- small helpers ---------- */
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const today = () => new Date().toLocaleDateString();
-  const level = () => 1 + Math.floor(d.wins / 2);
+  const level = () => d.level;
+  const addXp = (amount) => {
+    d.xp += amount;
+    let levels = 0;
+    while (d.xp >= d.level * 250) {
+      d.xp -= d.level * 250;
+      d.level++;
+      levels++;
+      d.coins += 200;
+      d.gems += 2;
+    }
+    return levels;
+  };
   const fmt = (n) => Number(n).toLocaleString();
   const tile = (a, b) => `<div class="feature-tile"><b>${a}</b>${b}</div>`;
   const row = (a, b) => `<div class="feature-row"><span>${a}</span><b>${b}</b></div>`;
@@ -189,7 +249,7 @@ window.Moonlit = window.Moonlit || {};
     if (panel === 'profile') {
       open(
         'COMMANDER PROFILE',
-        `<div class="feature-grid">${tile('RANK', 'Level ' + level())}${tile('BATTLES', `${d.runs} deployed · ${d.wins} victories`)}${tile('BEST RUN', d.best + ' kills')}</div>` +
+        `<div class="feature-grid">${tile('RANK', 'Level ' + level())}${tile('XP', `${d.xp} / ${level() * 250}`)}${tile('BATTLES', `${d.runs} deployed · ${d.wins} victories`)}${tile('BEST RUN', d.best + ' kills')}</div>` +
           '<label for="name">Callsign</label>' +
           `<input id="name" class="feature-input" maxlength="18" value="${esc(d.name)}" autocomplete="off">` +
           button('SAVE', 'data-do="name"', 'gold') +
@@ -208,10 +268,12 @@ window.Moonlit = window.Moonlit || {};
         'SETTINGS',
         row('Sound effects', button(d.sound ? 'ON' : 'OFF', 'data-do="sound"')) +
           row('Auto aim', button(d.aim ? 'ON' : 'OFF', 'data-do="aim"')) +
+          row('Local database', backendOk ? 'IndexedDB ready' : 'Browser save fallback') +
           `<div class="storage-tools"><p>Local save ID</p><code>${esc(d.storage_id)}</code><div class="feature-actions">` +
           button('COPY ID', 'data-do="copy-id"') +
           button('EXPORT BACKUP', 'data-do="export-save"') +
           button('IMPORT BACKUP', 'data-do="import-save"') +
+          button('WALLET HISTORY', 'data-do="ledger"') +
           '</div><input id="save-file" type="file" accept="application/json,.json" hidden></div>' +
           '<p class="offline-note">Local-only save; no account or server. Export a backup to move progress to another device. Visit the game online once, then install it from your browser menu for offline play.</p>' +
           '<p><b>Controls</b></p><ul class="controls-list">' +
@@ -237,8 +299,16 @@ window.Moonlit = window.Moonlit || {};
             `${m.label}<small>${p}/${m.goal} · reward ${m.text}</small>`,
             button(claimed ? 'CLAIMED' : 'CLAIM', `data-do="mission" data-id="${m.id}"`, 'gold', !ready)
           );
-        }).join('')
+        }).join('') + button('VIEW ACHIEVEMENTS', 'data-open="achievements"')
       );
+    } else if (panel === 'achievements') {
+      open('ACHIEVEMENTS', ACHIEVEMENTS.map((a) => {
+        const progress = Math.min(a.progress(d), a.goal);
+        const claimed = d.achievements.includes(a.id);
+        const ready = progress >= a.goal && !claimed;
+        return row(`${a.label}<small>${progress}/${a.goal} · reward ${a.text}</small>`,
+          button(claimed ? 'CLAIMED' : ready ? 'CLAIM REWARD' : 'IN PROGRESS', `data-do="achievement" data-id="${a.id}"`, ready ? 'gold' : '', !ready));
+      }).join(''));
     } else if (panel === 'leaderboard') {
       const runs = d.history
         .slice()
@@ -303,6 +373,22 @@ window.Moonlit = window.Moonlit || {};
     } else if (panel === 'freegems') {
       const done = d.free === today();
       open('FREE GEMS', tile('DAILY DROP', '10 gems') + button(done ? 'CLAIMED TODAY' : 'CLAIM 10 FREE GEMS', 'data-do="free"', 'gold', done));
+    } else if (panel === 'ledger') {
+      if (!backendOk || !window.MoonlitBackend) {
+        open('LOCAL WALLET LEDGER', '<p>The IndexedDB ledger is unavailable. The game is using its browser save fallback.</p>');
+        return;
+      }
+      open('LOCAL WALLET LEDGER', '<p>Loading transactions…</p>');
+      window.MoonlitBackend.getLedger(d.storage_id).then((transactions) => {
+        if (currentPanel !== 'ledger') return;
+        const body = transactions.length
+          ? transactions.map((tx) => row(
+              `${esc(tx.reason.replaceAll('_', ' '))}<small>${new Date(tx.created_at).toLocaleString()}</small>`,
+              `${tx.coins_delta >= 0 ? '+' : ''}${fmt(tx.coins_delta)} coins · ${tx.gems_delta >= 0 ? '+' : ''}${fmt(tx.gems_delta)} gems`
+            )).join('')
+          : '<p>No wallet transactions recorded yet.</p>';
+        open('LOCAL WALLET LEDGER', body);
+      }).catch(() => open('LOCAL WALLET LEDGER', '<p>Ledger storage is unavailable in this browser.</p>'));
     }
   }
 
@@ -317,18 +403,19 @@ window.Moonlit = window.Moonlit || {};
     if (b.dataset.open) return show(b.dataset.open);
     if (b.dataset.mode) {
       d.mode = b.dataset.mode;
-      save();
+      save('mode_selected');
       return show('mode');
     }
     if (b.dataset.skin) {
       const k = b.dataset.skin, s = SKINS[k];
+      const alreadyOwned = d.skins.includes(k);
       if (!d.skins.includes(k)) {
         if (d[s.unit] < s.cost) return show('skins', `Not enough ${s.unit}: you need ${fmt(s.cost)}.`);
         d[s.unit] -= s.cost;
         d.skins.push(k);
       }
       d.skin = k;
-      save();
+      save(alreadyOwned ? `skin_equipped:${k}` : `skin_purchase:${k}`);
       return show('skins');
     }
 
@@ -339,43 +426,53 @@ window.Moonlit = window.Moonlit || {};
         return show('event');
       case 'name':
         d.name = ((document.getElementById('name').value || '').trim() || 'Commander').slice(0, 18);
-        save();
+        save('profile_update');
         return show('profile');
       case 'sound': setSound(!d.sound); return show('settings');
       case 'aim': setAutoAim(!d.aim); return show('settings');
       case 'daily':
         if (d.daily === today()) return;
-        d.daily = today(); d.coins += 250; d.gems += 10; save();
+        d.daily = today(); d.coins += 250; d.gems += 10; save('daily_reward');
         return show('daily');
       case 'free':
         if (d.free === today()) return;
-        d.free = today(); d.gems += 10; save();
+        d.free = today(); d.gems += 10; save('free_daily_reward_offline');
         return show('freegems');
       case 'mission': {
         const m = MISSIONS.find((x) => x.id === b.dataset.id);
         if (!m || d[m.flag] || m.prog(d) < m.goal) return;
         d[m.flag] = true;
         Object.keys(m.reward).forEach((k) => { d[k] += m.reward[k]; });
-        save();
+        save(`mission_reward:${m.id}`);
         return show('missions');
+      }
+      case 'achievement': {
+        const achievement = ACHIEVEMENTS.find((item) => item.id === b.dataset.id);
+        if (!achievement || d.achievements.includes(achievement.id) || achievement.progress(d) < achievement.goal) return;
+        d.achievements.push(achievement.id);
+        Object.entries(achievement.reward).forEach(([currency, amount]) => { d[currency] += amount; });
+        save(`achievement_reward:${achievement.id}`);
+        return show('achievements');
       }
       case 'buygems':
         if (d.coins < COINS_TO_GEMS.coins) return show(currentPanel, `Not enough coins: you need ${fmt(COINS_TO_GEMS.coins)}.`);
-        d.coins -= COINS_TO_GEMS.coins; d.gems += COINS_TO_GEMS.gems; save();
+        d.coins -= COINS_TO_GEMS.coins; d.gems += COINS_TO_GEMS.gems; save('exchange_coins_for_gems');
         return show(currentPanel);
       case 'buycoins':
         if (d.gems < GEMS_TO_COINS.gems) return show(currentPanel, `Not enough gems: you need ${GEMS_TO_COINS.gems}.`);
-        d.gems -= GEMS_TO_COINS.gems; d.coins += GEMS_TO_COINS.coins; save();
+        d.gems -= GEMS_TO_COINS.gems; d.coins += GEMS_TO_COINS.coins; save('exchange_gems_for_coins');
         return show(currentPanel);
       case 'upgrade': {
         if (d.he >= MAX_HE_LEVEL) return;
         if (d.coins < heCost()) return show(currentPanel, `Not enough coins: you need ${fmt(heCost())}.`);
-        d.coins -= heCost(); d.he++; save();
+        d.coins -= heCost(); d.he++; save('upgrade_he_payload');
         return show(currentPanel);
       }
       case 'copy-id':
         copyStorageId();
         return;
+      case 'ledger':
+        return show('ledger');
       case 'export-save':
         exportSave();
         return;
@@ -392,7 +489,7 @@ window.Moonlit = window.Moonlit || {};
       const incoming = parsed && parsed.format === 'moonlit-tank-battle-save' ? parsed.save : parsed;
       if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) throw new Error('This file is not a Moonlit Tank Battle save.');
       d = normalizeSave(incoming);
-      save();
+      save('backup_restore');
       show('settings', 'Backup restored. The imported local save ID is now active.');
     } catch (error) {
       show('settings', error.message || 'Could not read that backup file.');
@@ -460,8 +557,8 @@ window.Moonlit = window.Moonlit || {};
   }, true);
 
   /* ---------- settings shared with the game ---------- */
-  function setSound(v) { d.sound = !!v; save(); }
-  function setAutoAim(v) { d.aim = !!v; save(); }
+  function setSound(v) { d.sound = !!v; save('setting_sound'); }
+  function setAutoAim(v) { d.aim = !!v; save('setting_auto_aim'); }
 
   /* ---------- menu <-> game ---------- */
   let started = false;
@@ -476,7 +573,7 @@ window.Moonlit = window.Moonlit || {};
     if (started) return;
     started = true;
     d.runs++;
-    save();
+    save('battle_started');
     Moonlit.game.start({ mode: d.mode, skin: d.skin, he: d.he, aim: d.aim, sound: d.sound, level: level(), name: d.name });
     rotateHint.classList.add('in-battle');
     intro.classList.add('off');
@@ -503,14 +600,17 @@ window.Moonlit = window.Moonlit || {};
     // Called once per finished battle. Returns the coins earned.
     recordBattle(kills, won, mode) {
       const reward = kills * COINS_PER_KILL + (won ? WIN_BONUS : 0);
+      kills = Math.max(0, Math.floor(Number(kills) || 0));
       d.kills += kills;
       d.best = Math.max(d.best, kills);
       if (won) d.wins++;
       d.coins += reward;
+      const xpEarned = Math.max(0, kills) * 25 + (won ? 100 : 0);
+      const levelsGained = addXp(xpEarned);
       d.history.unshift({ k: kills, w: !!won, m: mode, t: Date.now() });
       d.history.length = Math.min(d.history.length, 10);
-      save();
-      return reward;
+      save('battle_reward');
+      return { coins: reward, xp: xpEarned, levels: levelsGained };
     },
   };
 
@@ -589,14 +689,14 @@ window.Moonlit = window.Moonlit || {};
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const artReady = art.decode ? art.decode().catch(() => {}) : new Promise((r) => { art.onload = art.onerror = r; });
     const fontReady = document.fonts && document.fonts.load ? document.fonts.load('700 20px Rubik').catch(() => {}) : Promise.resolve();
-    Promise.race([Promise.all([artReady, fontReady, wait(400)]), wait(5000)]).then(() => {
+    Promise.race([Promise.all([artReady, fontReady, backendReady, wait(400)]), wait(5000)]).then(() => {
       $('loading').hidden = true;
       home.hidden = false;
       sizeAmbience();
       startAmbience();
     });
   }
-  save(); // Persist upgrades and the generated local storage ID on first launch.
+  updateLive();
   if ('serviceWorker' in navigator && location.protocol === 'https:') {
     navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
   }

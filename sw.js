@@ -1,12 +1,13 @@
 'use strict';
 
 const CACHE_PREFIX = 'moonlit-tank-battle-';
-const CACHE_NAME = `${CACHE_PREFIX}shell-v1`;
+const CACHE_NAME = `${CACHE_PREFIX}shell-v2`;
 const APP_FILES = [
   './',
   './index.html',
   './manifest.webmanifest',
   './css/style.css',
+  './js/backend.js',
   './js/menu.js',
   './js/game.js',
   './assets/menu.webp',
